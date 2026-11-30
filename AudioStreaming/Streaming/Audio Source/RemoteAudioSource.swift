@@ -223,10 +223,29 @@ public class RemoteAudioSource: AudioStreamSource {
     private func initialRequest(completion: @escaping () -> Void) {
         let urlRequest = fetchUrlForPartialContent(with: url)
         let task: NetworkDataStream = networkingClient.stream(request: urlRequest)
+        var isAdopted = false
         task.responseStream { [weak self] event in
+            guard let self else {
+                task.cancel()
+                return
+            }
+            if isAdopted {
+                self.handleResponse(event: event)
+                return
+            }
             switch event {
             case let .response(urlResponse):
-                self?.parseResponseHeader(response: urlResponse)
+                self.parseResponseHeader(response: urlResponse)
+                // A server that ignores the Range header, e.g. one transcoding on the fly, is already
+                // sending the whole content. Cancelling leaves that data in flight ahead of a second
+                // request, which on a slow link delays the start by seconds, so keep reading it.
+                if urlResponse?.statusCode == 200, self.parsedHeaderOutput?.isMp4 != true {
+                    isAdopted = true
+                    self.streamRequest = task
+                    self.metadataStreamProcessor.delegate = self
+                    self.streamOperationQueue.isSuspended = false
+                    return
+                }
                 task.cancel()
                 completion()
             default:
