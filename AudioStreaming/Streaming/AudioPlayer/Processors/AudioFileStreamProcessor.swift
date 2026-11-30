@@ -182,8 +182,8 @@ final class AudioFileStreamProcessor {
     ///
     /// - Returns: An `OSStatus` value indicating if an error occurred or not.
     func flushRemainingPackets() -> OSStatus {
-        // Ogg doesn't need flushing (handled internally)
         if isProcessingOgg {
+            oggProcessor?.flushAtEndOfStream()
             return noErr
         }
         

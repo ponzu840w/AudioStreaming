@@ -49,7 +49,8 @@ protocol OggAudioDecoder: AnyObject {
     func markEOF()
     /// Open the decoder once enough bytes have arrived. Throws while still short.
     func openIfNeeded() throws
-    /// Decode into `buffer`. Returns frames written; 0 or negative means no data.
+    /// Decode into `buffer`. Returns frames written: 0 while no complete packet is buffered and
+    /// at the end, negative on error.
     func readFrames(into buffer: AVAudioPCMBuffer, frameCount: Int) -> Int
     /// Tear down and return to the pre-`create` state.
     func reset()

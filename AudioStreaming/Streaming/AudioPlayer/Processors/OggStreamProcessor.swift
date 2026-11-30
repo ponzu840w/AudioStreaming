@@ -109,27 +109,10 @@ final class OggStreamProcessor {
         decoder.push(data)
         
         if !entry.audioStreamState.processedDataFormat {
-            let availableBytes = decoder.availableBytes()
-            
-            if availableBytes >= 16384 {
-                do {
-                    try decoder.openIfNeeded()
-                    
-                    if decoder.sampleRate > 0 && decoder.channels > 0 {
-                        setupAudioFormat()
-                        
-                        if pcmBuffer == nil, let processingFormat = decoder.processingFormat {
-                            pcmBuffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: UInt32(frameCount))
-                        }
-                    }
-                } catch {
-                    return noErr
-                }
-            } else {
-                return noErr
-            }
+            guard decoder.availableBytes() >= 16384 else { return noErr }
+            openDecoder()
         }
-        
+
         guard entry.audioStreamState.processedDataFormat else {
             return noErr
         }
@@ -235,24 +218,54 @@ final class OggStreamProcessor {
         
         return noErr
     }
-    
+
+    /// Plays what is left at the end of the stream: the decode loop stops while less than 4 KB
+    /// are buffered, a stream shorter than 16 KB never opened the decoder, and the resampler
+    /// holds back a few frames.
+    func flushAtEndOfStream() {
+        guard isInitialized, let entry = playerContext.audioReadingEntry else { return }
+        decoder.markEOF()
+        if !entry.audioStreamState.processedDataFormat {
+            openDecoder()
+        }
+        guard entry.audioStreamState.processedDataFormat else { return }
+        while decodeAndFillBuffer() == noErr {}
+        flushConverter()
+    }
+
+    /// A failure is normal while the headers are still arriving.
+    private func openDecoder() {
+        do {
+            try decoder.openIfNeeded()
+        } catch {
+            return
+        }
+        guard decoder.sampleRate > 0, decoder.channels > 0 else { return }
+        setupAudioFormat()
+        if pcmBuffer == nil, let processingFormat = decoder.processingFormat {
+            pcmBuffer = AVAudioPCMBuffer(pcmFormat: processingFormat, frameCapacity: UInt32(frameCount))
+        }
+    }
+
     /// Decode audio and fill the renderer buffer
-    /// - Returns: noErr if frames were decoded, otherwise an error/no-data status
+    /// - Returns: noErr if frames were decoded and queued, otherwise an error/no-data status
     private func decodeAndFillBuffer() -> OSStatus {
-        guard let pcmBuffer = pcmBuffer else { 
+        guard let pcmBuffer = pcmBuffer else {
             return OSStatus(-1)
         }
-        
+
         let framesRead = decoder.readFrames(into: pcmBuffer, frameCount: frameCount)
-        
+
         if framesRead <= 0 {
             return OSStatus(-1)
         }
-        
+
         pcmBuffer.frameLength = UInt32(framesRead)
-        processDecodedAudio(pcmBuffer: pcmBuffer, framesRead: framesRead)
+        guard processDecodedAudio(pcmBuffer: pcmBuffer, framesRead: framesRead) else {
+            return OSStatus(-1)
+        }
         totalFramesProcessed += framesRead
-        
+
         return noErr
     }
     
@@ -321,9 +334,10 @@ final class OggStreamProcessor {
     /// - Parameters:
     ///   - pcmBuffer: The PCM buffer containing decoded audio
     ///   - framesRead: Number of frames read
-    private func processDecodedAudio(pcmBuffer: AVAudioPCMBuffer, framesRead: Int) {
-        guard let entry = playerContext.audioReadingEntry,
-              let converter = audioConverter else { return }
+    /// - Returns: false if the player stopped or a seek was requested before the audio was queued
+    private func processDecodedAudio(pcmBuffer: AVAudioPCMBuffer, framesRead: Int) -> Bool {
+        guard playerContext.audioReadingEntry != nil,
+              let converter = audioConverter else { return false }
         
         // Set the input buffer's frame length
         pcmBuffer.frameLength = UInt32(framesRead)
@@ -332,59 +346,7 @@ final class OggStreamProcessor {
         guard let outputBuffer = AVAudioPCMBuffer(
             pcmFormat: converter.outputFormat,
             frameCapacity: UInt32(framesRead)
-        ) else { return }
-        
-        // Process through AudioConverter
-        rendererContext.lock.lock()
-        let bufferContext = rendererContext.bufferContext
-        let used = bufferContext.frameUsedCount
-        let totalFrames = bufferContext.totalFrameCount
-        let end = (bufferContext.frameStartIndex + bufferContext.frameUsedCount) % bufferContext.totalFrameCount
-        rendererContext.lock.unlock()
-        
-        guard used <= totalFrames else {
-            return
-        }
-        
-        var framesLeft = totalFrames - used
-        
-        // Wait for buffer space if needed
-        if framesLeft == 0 {
-            while true {
-                rendererContext.lock.lock()
-                let currentUsed = rendererContext.bufferContext.frameUsedCount
-                let currentTotal = rendererContext.bufferContext.totalFrameCount
-                rendererContext.lock.unlock()
-                
-                if currentUsed > currentTotal {
-                    return
-                }
-                
-                framesLeft = currentTotal - currentUsed
-                if framesLeft > 0 {
-                    break
-                }
-                
-                if playerContext.internalState == .disposed
-                    || playerContext.internalState == .pendingNext
-                    || playerContext.internalState == .stopped {
-                    return
-                }
-                
-                if let playingEntry = playerContext.audioPlayingEntry,
-                   playingEntry.seekRequest.requested, playingEntry.calculatedBitrate() > 0 {
-                    processorCallback?(.processSource)
-                    if rendererContext.waiting.value {
-                        rendererContext.packetsSemaphore.signal()
-                    }
-                    return
-                }
-                
-                rendererContext.waiting.write { $0 = true }
-                rendererContext.packetsSemaphore.wait()
-                rendererContext.waiting.write { $0 = false }
-            }
-        }
+        ) else { return false }
         
         var error: NSError?
         var inputConsumed = false
@@ -399,22 +361,42 @@ final class OggStreamProcessor {
             return pcmBuffer
         }
         
-        guard status != .error, outputBuffer.frameLength > 0 else {
-            return
+        guard status != .error else { return false }
+        return copyToRenderer(outputBuffer)
+    }
+
+    /// The resampler holds back a few frames until it is told that no more input follows.
+    private func flushConverter() {
+        guard let converter = audioConverter,
+              let outputBuffer = AVAudioPCMBuffer(
+                  pcmFormat: converter.outputFormat,
+                  frameCapacity: UInt32(frameCount)
+              ) else { return }
+        var error: NSError?
+        let status = converter.convert(to: outputBuffer, error: &error) { _, outStatus in
+            outStatus.pointee = .endOfStream
+            return nil
         }
+        guard status != .error else { return }
+        copyToRenderer(outputBuffer)
+    }
+
+    /// Copies all frames of `outputBuffer` to the renderer's ring buffer, waiting for space first:
+    /// copying only what fits would drop the rest, an audible gap.
+    /// - Returns: false if the player stopped or a seek was requested while waiting
+    @discardableResult
+    private func copyToRenderer(_ outputBuffer: AVAudioPCMBuffer) -> Bool {
+        let framesToCopy = outputBuffer.frameLength
+        guard framesToCopy > 0 else { return true }
+        guard waitForRendererSpace(frames: framesToCopy) else { return false }
         
         rendererContext.lock.lock()
         let start = rendererContext.bufferContext.frameStartIndex
         let currentEnd = (rendererContext.bufferContext.frameStartIndex + rendererContext.bufferContext.frameUsedCount) % rendererContext.bufferContext.totalFrameCount
         let totalFrameCount = rendererContext.bufferContext.totalFrameCount
-        let currentUsed = rendererContext.bufferContext.frameUsedCount
         rendererContext.lock.unlock()
         
-        // Calculate actual space available
-        let actualFramesLeft = totalFrameCount - currentUsed
-        let framesToCopy = min(UInt32(outputBuffer.frameLength), actualFramesLeft)
-        
-        guard let sourceData = outputBuffer.audioBufferList.pointee.mBuffers.mData?.assumingMemoryBound(to: UInt8.self) else { return }
+        guard let sourceData = outputBuffer.audioBufferList.pointee.mBuffers.mData?.assumingMemoryBound(to: UInt8.self) else { return false }
         let bytesPerFrame = Int(rendererContext.bufferContext.sizeInBytes)
         let destData = rendererContext.audioBuffer.mData?.assumingMemoryBound(to: UInt8.self)
         
@@ -443,6 +425,43 @@ final class OggStreamProcessor {
         
         fillUsedFrames(framesCount: framesToCopy)
         updateProcessedPackets(inNumberPackets: framesToCopy)
+        return true
+    }
+
+    /// - Returns: false if the player stopped or a seek was requested
+    private func waitForRendererSpace(frames: UInt32) -> Bool {
+        while true {
+            rendererContext.lock.lock()
+            let used = rendererContext.bufferContext.frameUsedCount
+            let total = rendererContext.bufferContext.totalFrameCount
+            rendererContext.lock.unlock()
+            
+            if used > total {
+                return false
+            }
+            if total - used >= frames {
+                return true
+            }
+            
+            if playerContext.internalState == .disposed
+                || playerContext.internalState == .pendingNext
+                || playerContext.internalState == .stopped {
+                return false
+            }
+            
+            if let playingEntry = playerContext.audioPlayingEntry,
+               playingEntry.seekRequest.requested, playingEntry.calculatedBitrate() > 0 {
+                processorCallback?(.processSource)
+                if rendererContext.waiting.value {
+                    rendererContext.packetsSemaphore.signal()
+                }
+                return false
+            }
+            
+            rendererContext.waiting.write { $0 = true }
+            rendererContext.packetsSemaphore.wait()
+            rendererContext.waiting.write { $0 = false }
+        }
     }
     
     /// Process a seek request

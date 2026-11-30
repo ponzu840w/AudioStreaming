@@ -20,10 +20,6 @@ final class VorbisFileDecoder {
     // Thread safety
     private let decoderLock = NSLock()
     
-    // Silent frame generation
-    private var silentFrameBuffer: UnsafeMutablePointer<Float>?
-    private var silentFrameSize = 0
-    
     /// Create the stream buffer with specified capacity
     /// - Parameter capacityBytes: Size of the ring buffer in bytes
     func create(capacityBytes: Int) {
@@ -42,11 +38,6 @@ final class VorbisFileDecoder {
         if let stream = stream { VFStreamDestroy(stream) }
         vf = nil
         stream = nil
-        
-        if let silentFrameBuffer = silentFrameBuffer {
-            silentFrameBuffer.deallocate()
-            self.silentFrameBuffer = nil
-        }
     }
     
     deinit {
@@ -131,13 +122,6 @@ final class VorbisFileDecoder {
                 interleaved: false,
                 channelLayout: channelLayout
             )
-            
-            // Create silent frame buffer
-            silentFrameSize = 1024 * channels
-            silentFrameBuffer = UnsafeMutablePointer<Float>.allocate(capacity: silentFrameSize)
-            for i in 0..<silentFrameSize {
-                silentFrameBuffer?[i] = 0.0
-            }
         } else {
             Logger.error("Failed to get stream info", category: .audioRendering)
         }
@@ -153,12 +137,12 @@ final class VorbisFileDecoder {
         defer { decoderLock.unlock() }
         
         guard let vf = vf, buffer.format.channelCount > 0 else { 
-            return generateSilentFrames(into: buffer, frameCount: frameCount)
+            return 0
         }
         
         // Get float channel data from buffer
         guard let floatChannelData = buffer.floatChannelData else { 
-            return generateSilentFrames(into: buffer, frameCount: frameCount)
+            return 0
         }
         
         // Read deinterleaved frames directly
@@ -166,14 +150,13 @@ final class VorbisFileDecoder {
         var pcmChannels: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>?
         let framesRead = Int(VFReadFloat(vf, &pcmChannels, Int32(maxFrames)))
         
-        // If no frames were read, generate silent frames instead of returning 0
         if framesRead <= 0 {
-            return generateSilentFrames(into: buffer, frameCount: frameCount)
+            return framesRead
         }
         
         // Copy deinterleaved data directly (no conversion needed!)
         guard let pcm = pcmChannels else {
-            return generateSilentFrames(into: buffer, frameCount: frameCount)
+            return 0
         }
         
         let channelCount = min(Int(buffer.format.channelCount), channels)
@@ -184,26 +167,6 @@ final class VorbisFileDecoder {
         }
         
         return framesRead
-    }
-    
-    /// Generate silent frames when no real audio data is available
-    /// This prevents EOF detection by never returning 0 frames
-    private func generateSilentFrames(into buffer: AVAudioPCMBuffer, frameCount: Int) -> Int {
-        guard let floatChannelData = buffer.floatChannelData,
-              channels > 0 else { return 1 }
-        
-        // Use a small frame count to ensure we keep checking for real data
-        let framesToGenerate = min(128, frameCount)
-        
-        // Fill buffer with zeros
-        for ch in 0..<min(Int(buffer.format.channelCount), channels) {
-            let dst = floatChannelData[ch]
-            for frame in 0..<framesToGenerate {
-                dst[frame] = 0.0
-            }
-        }
-        
-        return framesToGenerate
     }
     
     /// Reset the decoder state

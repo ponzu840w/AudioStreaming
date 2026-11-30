@@ -146,9 +146,8 @@ final class OpusFileDecoder {
     }
 
     /// Read decoded frames into an AVAudioPCMBuffer
-    /// - Returns: Number of frames read; a small run of silent frames when no
-    ///   data is available, matching `VorbisFileDecoder` so the renderer never
-    ///   sees a zero-frame read as end-of-track.
+    /// - Returns: Number of frames read, 0 while no complete packet is buffered
+    ///   and at the end, negative on error
     func readFrames(into buffer: AVAudioPCMBuffer, frameCount: Int) -> Int {
         decoderLock.lock()
         defer { decoderLock.unlock() }
@@ -156,13 +155,13 @@ final class OpusFileDecoder {
         guard let of = of,
               buffer.format.channelCount > 0,
               let floatChannelData = buffer.floatChannelData else {
-            return generateSilentFrames(into: buffer, frameCount: frameCount)
+            return 0
         }
 
         let maxFrames = min(frameCount, Int(buffer.frameCapacity))
         let channelCount = min(Int(buffer.format.channelCount), channels)
         guard channelCount > 0, maxFrames > 0 else {
-            return generateSilentFrames(into: buffer, frameCount: frameCount)
+            return 0
         }
 
         // Hand the bridge the buffer's own channel pointers. It deinterleaves
@@ -178,29 +177,7 @@ final class OpusFileDecoder {
             return Int(OFReadFloatDeinterleaved(of, base, Int32(maxFrames), Int32(channelCount)))
         }
 
-        if framesRead <= 0 {
-            return generateSilentFrames(into: buffer, frameCount: frameCount)
-        }
-
         return framesRead
-    }
-
-    /// Generate silent frames when no real audio data is available.
-    /// Prevents the renderer from treating a starved buffer as EOF.
-    private func generateSilentFrames(into buffer: AVAudioPCMBuffer, frameCount: Int) -> Int {
-        guard let floatChannelData = buffer.floatChannelData,
-              channels > 0 else { return 1 }
-
-        let framesToGenerate = min(128, frameCount)
-
-        for ch in 0..<min(Int(buffer.format.channelCount), channels) {
-            let dst = floatChannelData[ch]
-            for frame in 0..<framesToGenerate {
-                dst[frame] = 0.0
-            }
-        }
-
-        return framesToGenerate
     }
 
     /// Reset the decoder state
