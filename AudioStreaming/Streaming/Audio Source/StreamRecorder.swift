@@ -68,7 +68,8 @@ final class StreamRecorder {
             guard let handle else { return nil }
             try? handle.close()
             self.handle = nil
-            let isComplete = bytesWritten > 0 && (expectedLength <= 0 || bytesWritten == expectedLength)
+            let isComplete = bytesWritten > 0 && (expectedLength > 0 ? bytesWritten == expectedLength
+                                                                     : !isCutOffOgg())
             // rename replaces the destination atomically
             if isComplete, rename(temporary.path, destination.path) == 0 {
                 return takeReport(isKept: true)
@@ -86,6 +87,44 @@ final class StreamRecorder {
             return takeReport(isKept: false)
         }
         report?()
+    }
+
+    /// A transcoding server sends no length, and a stream it stops early can end like a complete
+    /// response. An Ogg stream ends with a page flagged as the last one, see RFC 3533.
+    /// Called with the lock held.
+    private func isCutOffOgg() -> Bool {
+        guard let reader = try? FileHandle(forReadingFrom: temporary) else { return true }
+        defer { try? reader.close() }
+        guard let head = try? reader.read(upToCount: 4), head == Data("OggS".utf8) else { return false }
+        let tailLength = min(bytesWritten, Self.maxOggPageLength)
+        guard (try? reader.seek(toOffset: UInt64(bytesWritten - tailLength))) != nil,
+              let tail = try? reader.readToEnd()
+        else { return true }
+        return !Self.endsWithLastOggPage(tail)
+    }
+
+    /// Header, 255 lacing values and 255 segments of 255 bytes
+    static let maxOggPageLength = 27 + 255 + 255 * 255
+
+    /// Whether `data` ends with a whole Ogg page that has the end-of-stream flag
+    static func endsWithLastOggPage(_ data: Data) -> Bool {
+        let bytes = [UInt8](data)
+        let capturePattern = Array("OggS".utf8)
+        var start = bytes.count - 27
+        while start >= 0 {
+            // a page found from the end could be part of the audio data, its length has to reach
+            // the end exactly
+            if Array(bytes[start ..< start + 4]) == capturePattern, bytes[start + 4] == 0 {
+                let headerEnd = start + 27 + Int(bytes[start + 26])
+                if headerEnd <= bytes.count,
+                   headerEnd + bytes[start + 27 ..< headerEnd].reduce(0, { $0 + Int($1) }) == bytes.count
+                {
+                    return bytes[start + 5] & 0x04 != 0
+                }
+            }
+            start -= 1
+        }
+        return false
     }
 
     /// Called with the lock held; the caller runs the result after unlocking

@@ -23,10 +23,56 @@ final class StreamRecorderTests: XCTestCase {
     }
 
     private func record(_ chunks: [String], expectedLength: Int) {
+        record(chunks.map { Data($0.utf8) }, expectedLength: expectedLength)
+    }
+
+    private func record(_ chunks: [Data], expectedLength: Int) {
         let recorder = StreamRecorder(destination: destination)
         recorder.start()
-        chunks.forEach { recorder.append(Data($0.utf8)) }
+        chunks.forEach { recorder.append($0) }
         recorder.finish(expectedLength: expectedLength)
+    }
+
+    private func oggPage(flags: UInt8, body: Data) -> Data {
+        var page = Data("OggS".utf8)
+        page.append(0)
+        page.append(flags)
+        // granule position, serial number, page sequence number, checksum
+        page.append(Data(count: 20))
+        page.append(1)
+        page.append(UInt8(body.count))
+        page.append(body)
+        return page
+    }
+
+    private var firstPage: Data { oggPage(flags: 0x02, body: Data("abc".utf8)) }
+    private var lastPage: Data { oggPage(flags: 0x04, body: Data("def".utf8)) }
+
+    func testKeepsAnOggStreamThatEnds() throws {
+        record([firstPage, lastPage], expectedLength: 0)
+        XCTAssertEqual(try Data(contentsOf: destination), firstPage + lastPage)
+    }
+
+    func testDropsAnOggStreamCutOff() {
+        record([firstPage, oggPage(flags: 0, body: Data("def".utf8))], expectedLength: 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        record([firstPage, lastPage.dropLast()], expectedLength: 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporary.path))
+    }
+
+    func testKeepsAnOggFileOfTheAnnouncedLength() throws {
+        let file = firstPage + oggPage(flags: 0, body: Data("def".utf8))
+        record([file], expectedLength: file.count)
+        XCTAssertEqual(try Data(contentsOf: destination), file)
+    }
+
+    func testFindsTheLastOggPageBehindACapturePatternInTheAudio() {
+        let audio = Data("OggS".utf8) + Data([0, 0x04])
+        XCTAssertTrue(StreamRecorder.endsWithLastOggPage(firstPage + oggPage(flags: 0x04, body: audio)))
+        XCTAssertFalse(StreamRecorder.endsWithLastOggPage(firstPage + oggPage(flags: 0, body: audio)))
+        let longBody = Data(repeating: 7, count: 250)
+        XCTAssertTrue(StreamRecorder.endsWithLastOggPage(oggPage(flags: 0x04, body: longBody)))
     }
 
     func testKeepsACompleteStream() throws {
