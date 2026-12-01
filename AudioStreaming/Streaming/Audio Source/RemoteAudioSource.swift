@@ -29,6 +29,7 @@ public class RemoteAudioSource: AudioStreamSource {
     private let httpBody: Data?
     private let networkingClient: NetworkingClient
     private var streamRequest: NetworkDataStream?
+    private let recorder: StreamRecorder?
 
     private var additionalRequestHeaders: [String: String]
 
@@ -66,9 +67,11 @@ public class RemoteAudioSource: AudioStreamSource {
          httpMethod: String?,
          httpBody: Data?,
          underlyingQueue: DispatchQueue,
-         httpHeaders: [String: String])
+         httpHeaders: [String: String],
+         recordingURL: URL? = nil)
     {
         networkingClient = networking
+        recorder = recordingURL.map(StreamRecorder.init(destination:))
         metadataStreamProcessor = metadataStreamSource
         self.url = url
         self.httpMethod = httpMethod
@@ -95,7 +98,8 @@ public class RemoteAudioSource: AudioStreamSource {
                      httpMethod: String?,
                      httpBody: Data?,
                      underlyingQueue: DispatchQueue,
-                     httpHeaders: [String: String])
+                     httpHeaders: [String: String],
+                     recordingURL: URL? = nil)
     {
         let metadataParser = MetadataParser()
         let metadataProcessor = MetadataStreamProcessor(parser: metadataParser.eraseToAnyParser())
@@ -111,7 +115,8 @@ public class RemoteAudioSource: AudioStreamSource {
                   httpMethod: httpMethod,
                   httpBody: httpBody,
                   underlyingQueue: underlyingQueue,
-                  httpHeaders: httpHeaders)
+                  httpHeaders: httpHeaders,
+                  recordingURL: recordingURL)
     }
 
     convenience init(networking: NetworkingClient,
@@ -148,6 +153,7 @@ public class RemoteAudioSource: AudioStreamSource {
         streamRequest = nil
         // Also cancels a pending initial request, which isn't kept anywhere
         networkingClient.reset()
+        recorder?.discard()
     }
 
     public func seek(at offset: Int) {
@@ -211,6 +217,11 @@ public class RemoteAudioSource: AudioStreamSource {
     }
 
     private func doPerfomOpen(seek seekOffset: Int) {
+        if seekOffset == 0 {
+            recorder?.start()
+        } else {
+            recorder?.discard()
+        }
         let urlRequest = buildUrlRequest(with: url, seekIfNeeded: seekOffset)
         streamRequest = networkingClient.stream(request: urlRequest)
             .responseStream { [weak self] event in
@@ -243,6 +254,7 @@ public class RemoteAudioSource: AudioStreamSource {
                 // request, which on a slow link delays the start by seconds, so keep reading it.
                 if urlResponse?.statusCode == 200, self.parsedHeaderOutput?.isMp4 != true {
                     isAdopted = true
+                    self.recorder?.start()
                     self.streamRequest = task
                     self.metadataStreamProcessor.delegate = self
                     self.streamOperationQueue.isSuspended = false
@@ -282,6 +294,13 @@ public class RemoteAudioSource: AudioStreamSource {
         switch event {
         case let .response(urlResponse):
             parseResponseHeader(response: urlResponse)
+            // Icecast metadata would be recorded with the audio
+            if let statusCode = urlResponse?.statusCode, !(200 ..< 300).contains(statusCode)
+                || parsedHeaderOutput?.isMp4 == true || shouldTryParsingIcycastHeaders
+                || metadataStreamProcessor.canProcessMetadata
+            {
+                recorder?.discard()
+            }
             streamOperationQueue.isSuspended = false
         case let .stream(.success(response)):
             handleSuccessfulStreamEvent(response: response)
@@ -289,8 +308,10 @@ public class RemoteAudioSource: AudioStreamSource {
             handleFailedStreamEvent(error: error)
         case let .complete(event):
             if let error = event.error {
+                recorder?.discard()
                 delegate?.errorOccurred(source: self, error: error)
             } else {
+                recorder?.finish(expectedLength: length)
                 addCompletionOperation { [weak self] in
                     guard let self = self else { return }
                     self.delegate?.endOfFileOccurred(source: self)
@@ -304,6 +325,8 @@ public class RemoteAudioSource: AudioStreamSource {
             delegate?.errorOccurred(source: self, error: NetworkError.missingData)
             return
         }
+        // As it arrives: the stream operations run at the pace of playback
+        recorder?.append(audioData)
         addStreamOperation { [weak self] in
             guard let self = self else { return }
             if self.shouldTryParsingIcycastHeaders {

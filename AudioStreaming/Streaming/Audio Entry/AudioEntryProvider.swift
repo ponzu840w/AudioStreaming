@@ -9,6 +9,7 @@ protocol AudioEntryProviding {
     func provideAudioEntry(url: URL, httpMethod: String?, httpBody: Data?, headers: [String: String]) -> AudioEntry
     func provideAudioEntry(url: URL, headers: [String: String]) -> AudioEntry
     func provideAudioEntry(url: URL) -> AudioEntry
+    func provideAudioEntry(url: URL, headers: [String: String], recordingURL: URL) -> AudioEntry
 }
 
 final class AudioEntryProvider: AudioEntryProviding {
@@ -43,14 +44,25 @@ final class AudioEntryProvider: AudioEntryProviding {
     func provideAudioEntry(url: URL) -> AudioEntry {
         provideAudioEntry(url: url, headers: [:])
     }
+
+    func provideAudioEntry(url: URL, headers: [String: String], recordingURL: URL) -> AudioEntry {
+        let source = url.isFileURL
+            ? provideFileAudioSource(url: url)
+            : provideAudioSource(url: url, httpMethod: nil, httpBody: nil, headers: headers, recordingURL: recordingURL)
+        return AudioEntry(source: source,
+                          entryId: AudioEntryId(id: url.absoluteString),
+                          outputAudioFormat: outputAudioFormat)
+    }
     
-    func provideAudioSource(url: URL, httpMethod: String?, httpBody: Data?, headers: [String: String]) -> AudioStreamSource {
+    func provideAudioSource(url: URL, httpMethod: String?, httpBody: Data?, headers: [String: String],
+                            recordingURL: URL? = nil) -> CoreAudioStreamSource {
         RemoteAudioSource(networking: makeNetworkingClient(),
                           url: url,
                           httpMethod: httpMethod,
                           httpBody: httpBody,
                           underlyingQueue: underlyingQueue,
-                          httpHeaders: headers)
+                          httpHeaders: headers,
+                          recordingURL: recordingURL)
     }
 
     func provideFileAudioSource(url: URL) -> CoreAudioStreamSource {

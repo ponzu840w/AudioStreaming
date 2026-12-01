@@ -248,6 +248,17 @@ open class AudioPlayer {
         play(audioEntry: audioEntry)
     }
     
+    /// Starts the audio playback for the given URL and saves the stream to a file once all of it has
+    /// arrived. A stream that is closed, sought or fails before its end isn't saved.
+    ///
+    /// - parameter url: A `URL` specifying the audio context to be played.
+    /// - parameter headers: A `Dictionary` specifying any additional headers to be pass to the network request.
+    /// - parameter recordingURL: A file `URL` to save the stream to. An existing file is replaced.
+    public func play(url: URL, headers: [String: String], recordingTo recordingURL: URL) {
+        let audioEntry = entryProvider.provideAudioEntry(url: url, headers: headers, recordingURL: recordingURL)
+        play(audioEntry: audioEntry)
+    }
+
     /// Starts the audio playback for the given URL
     ///
     /// - parameter url: A `URL` specifying the audio context to be played.
@@ -363,6 +374,13 @@ open class AudioPlayer {
     public func queue(url: URL, headers: [String: String], after afterUrl: URL? = nil) {
         let audioEntry = entryProvider.provideAudioEntry(url: url, headers: headers)
         queue(audioEntry: audioEntry, after: afterUrl)
+    }
+
+    /// Queues the specified URL and saves the stream to a file once all of it has arrived, see
+    /// `play(url:headers:recordingTo:)`.
+    public func queue(url: URL, headers: [String: String], recordingTo recordingURL: URL) {
+        let audioEntry = entryProvider.provideAudioEntry(url: url, headers: headers, recordingURL: recordingURL)
+        queue(audioEntry: audioEntry)
     }
 
     /// Queues the specified URLs
