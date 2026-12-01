@@ -34,6 +34,9 @@ void OFStreamMarkEOF(OFStreamRef s);
 // Decoder lifecycle
 // Returns 0 on success, negative on error (opusfile OP_* codes)
 int OFOpen(OFStreamRef s, OFFileRef *out_of);
+// Opens a local file with random access instead of a stream: the duration is exact and
+// OFSeekTime works. Same return codes as OFOpen.
+int OFOpenPath(const char *path, OFFileRef *out_of);
 void OFClear(OFFileRef of);
 
 // Query info; returns 0 on success
@@ -57,6 +60,9 @@ int OFSeekTime(OFFileRef of, double time_seconds);
 
 // Check if the stream is seekable; returns 1 if seekable, 0 if not
 int OFIsSeekable(OFFileRef of);
+
+// Byte offset in the file up to which the decoder has read, <0 on error
+long long OFRawTell(OFFileRef of);
 
 #ifdef __cplusplus
 }

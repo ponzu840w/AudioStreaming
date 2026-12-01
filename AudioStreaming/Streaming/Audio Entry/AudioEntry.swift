@@ -47,6 +47,14 @@ class AudioEntry {
     /// Hold the seek time, if a seek was requested
     var seekTime: Double
 
+    /// Set when the Ogg decoder reads a local file itself, with random access
+    var isOggSeekable = false
+
+    /// A local file can be read with random access, a remote stream can't
+    var localFilePath: String? {
+        (source as? FileAudioSource)?.url.path
+    }
+
     private(set) var seekRequest: SeekRequest
     private(set) var audioStreamState: AudioStreamState
     private(set) var framesState: EntryFramesState

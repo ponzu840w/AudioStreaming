@@ -95,6 +95,43 @@ final class VorbisFileDecoder {
                           userInfo: [NSLocalizedDescriptionKey: "Failed to open Vorbis file"])
         }
         
+        adopt(outVF)
+    }
+
+    func openFile(path: String) throws {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
+
+        guard vf == nil else { return }
+
+        var outVF: VFFileRef?
+        let rc = VFOpenPath(path, &outVF)
+        if rc < 0 {
+            Logger.error("Failed to open Vorbis file at a path (\(rc))", category: .audioRendering)
+            throw NSError(domain: "VorbisFileDecoder", code: Int(rc),
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to open Vorbis file"])
+        }
+        adopt(outVF)
+    }
+
+    var rawPosition: Int64 {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
+
+        guard let vf else { return -1 }
+        return Int64(VFRawTell(vf))
+    }
+
+    func seek(toSeconds seconds: Double) -> Int64? {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
+
+        guard let vf, VFSeekTime(vf, seconds) == 0 else { return nil }
+        return Int64(VFRawTell(vf))
+    }
+
+    /// Takes the opened decoder and reads its format. Called with `decoderLock` held.
+    private func adopt(_ outVF: VFFileRef?) {
         vf = outVF
         
         // Get stream info

@@ -49,6 +49,14 @@ protocol OggAudioDecoder: AnyObject {
     func markEOF()
     /// Open the decoder once enough bytes have arrived. Throws while still short.
     func openIfNeeded() throws
+    /// Open a local file with random access, in place of `create` and `push`: the duration is
+    /// exact and `seek(toSeconds:)` works.
+    func openFile(path: String) throws
+    /// Byte offset in the file up to which the decoder has read, negative before opening.
+    var rawPosition: Int64 { get }
+    /// Seek in a file opened with `openFile`. Returns the byte offset the decoder reads on from, nil
+    /// if it can't seek.
+    func seek(toSeconds seconds: Double) -> Int64?
     /// Decode into `buffer`. Returns frames written: 0 while no complete packet is buffered and
     /// at the end, negative on error.
     func readFrames(into buffer: AVAudioPCMBuffer, frameCount: Int) -> Int

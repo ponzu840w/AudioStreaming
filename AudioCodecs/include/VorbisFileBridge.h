@@ -33,6 +33,9 @@ void VFStreamMarkEOF(VFStreamRef s);
 // Decoder lifecycle
 // Returns 0 on success, negative on error (same codes as ov_open_callbacks)
 int VFOpen(VFStreamRef s, VFFileRef *out_vf);
+// Opens a local file with random access instead of a stream: the duration is exact and
+// VFSeekTime works. Same return codes as VFOpen.
+int VFOpenPath(const char *path, VFFileRef *out_vf);
 void VFClear(VFFileRef vf);
 
 // Query info; returns 0 on success
@@ -50,6 +53,9 @@ int VFSeekTime(VFFileRef vf, double time_seconds);
 
 // Check if the stream is seekable; returns 1 if seekable, 0 if not
 int VFIsSeekable(VFFileRef vf);
+
+// Byte offset in the file up to which the decoder has read, <0 on error
+long long VFRawTell(VFFileRef vf);
 
 #ifdef __cplusplus
 }

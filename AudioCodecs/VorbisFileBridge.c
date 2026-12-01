@@ -141,6 +141,19 @@ int VFOpen(VFStreamRef sr, VFFileRef *out_vf) {
     return 0;
 }
 
+int VFOpenPath(const char *path, VFFileRef *out_vf) {
+    if (!path || !out_vf) return -1;
+
+    OggVorbis_File *vf = (OggVorbis_File *)malloc(sizeof(OggVorbis_File));
+    if (!vf) return -1;
+
+    int rc = ov_fopen(path, vf);
+    if (rc < 0) { free(vf); return rc; }
+
+    *out_vf = (VFFileRef)vf;
+    return 0;
+}
+
 // Clear a vorbis file
 void VFClear(VFFileRef fr) {
     OggVorbis_File *vf = (OggVorbis_File *)fr;
@@ -219,4 +232,10 @@ int VFIsSeekable(VFFileRef fr) {
     
     // Returns nonzero if the stream is seekable
     return ov_seekable(vf);
+}
+
+long long VFRawTell(VFFileRef fr) {
+    OggVorbis_File *vf = (OggVorbis_File *)fr;
+    if (!vf) return -1;
+    return (long long)ov_raw_tell(vf);
 }

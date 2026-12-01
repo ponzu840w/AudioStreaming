@@ -49,9 +49,13 @@ final class OggStreamProcessor {
     private var pcmBuffer: AVAudioPCMBuffer?
     private let frameCount = 1024
     
-    // Seeking state (currently unused - seeking not fully supported)
-    // Future enhancement: implement proper seeking for local files
-    
+    /// A local file is decoded from the file itself, with random access, so the duration is exact
+    /// and seeking works. The source still reads the file and paces the decoding: the decoder
+    /// doesn't read past the bytes the source has delivered, as with a stream.
+    private var isFileMode = false
+    /// Byte offset in the file up to which the source has delivered data
+    private var sourcePosition: Int64 = 0
+
     // Debug logging
     private var totalFramesProcessed = 0
     private var dataChunkCount = 0
@@ -101,15 +105,23 @@ final class OggStreamProcessor {
         dataChunkCount += 1
         
         if !isInitialized {
-            decoder.create(capacityBytes: 2_097_152)
+            if let path = entry.localFilePath, (try? decoder.openFile(path: path)) != nil {
+                isFileMode = true
+            } else {
+                decoder.create(capacityBytes: 2_097_152)
+            }
             isInitialized = true
             totalFramesProcessed = 0
         }
-        
-        decoder.push(data)
-        
+
+        if isFileMode {
+            sourcePosition += Int64(data.count)
+        } else {
+            decoder.push(data)
+        }
+
         if !entry.audioStreamState.processedDataFormat {
-            guard decoder.availableBytes() >= 16384 else { return noErr }
+            guard isFileMode || decoder.availableBytes() >= 16384 else { return noErr }
             openDecoder()
         }
 
@@ -191,8 +203,11 @@ final class OggStreamProcessor {
                 }
             }
             
-            let availableBytes = decoder.availableBytes()
-            if availableBytes < 4096 {
+            if isFileMode {
+                if decoder.rawPosition >= sourcePosition {
+                    break decodeLoop
+                }
+            } else if decoder.availableBytes() < 4096 {
                 consecutiveNoFrames += 1
                 if consecutiveNoFrames >= 3 {
                     break decodeLoop
@@ -303,6 +318,7 @@ final class OggStreamProcessor {
         }
         entry.audioStreamState.processedDataFormat = true
         entry.audioStreamState.readyForDecoding = true
+        entry.isOggSeekable = isFileMode
         entry.lock.unlock()
         
         // Create audio converter from decoder format to output format
@@ -464,18 +480,24 @@ final class OggStreamProcessor {
         }
     }
     
-    /// Process a seek request
-    ///
-    /// Seeking is not supported for Ogg streams.
-    /// For HTTP streams, seeking is extremely difficult because:
-    /// 1. Need to find Ogg page boundaries
-    /// 2. Need codec headers to initialize decoder
-    /// 3. Headers are only at the beginning of the file
-    ///
-    /// Note: Future enhancement could support seeking in local files
-    /// by fetching headers and using libvorbisfile's built-in seeking.
+    /// Seeks a local file, see `isFileMode`. An Ogg stream can't seek: finding the page for a time
+    /// needs random access, and the decoder needs the headers from the start of the stream.
     func processSeek() {
-        // Seeking not supported - UI should check AudioPlayer.isSeekable
+        guard isFileMode, let readingEntry = playerContext.audioReadingEntry else { return }
+        let time = readingEntry.seekRequest.time
+        guard let bytePosition = decoder.seek(toSeconds: time) else { return }
+
+        audioConverter?.reset()
+        readingEntry.lock.lock()
+        readingEntry.seekTime = time
+        readingEntry.lock.unlock()
+        readingEntry.reset()
+        // The source delivers data from where the decoder reads on, to pace it
+        sourcePosition = bytePosition
+        readingEntry.seek(at: Int(bytePosition))
+        rendererContext.waitingForDataAfterSeekFrameCount.write { $0 = 0 }
+        playerContext.setInternalState(to: .waitingForDataAfterSeek)
+        rendererContext.resetBuffers()
     }
     
     // MARK: - Helper Methods

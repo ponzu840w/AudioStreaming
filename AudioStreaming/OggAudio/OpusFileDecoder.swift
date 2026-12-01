@@ -111,6 +111,43 @@ final class OpusFileDecoder {
                           userInfo: [NSLocalizedDescriptionKey: "Failed to open Opus file"])
         }
 
+        adopt(outOF)
+    }
+
+    func openFile(path: String) throws {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
+
+        guard of == nil else { return }
+
+        var outOF: OFFileRef?
+        let rc = OFOpenPath(path, &outOF)
+        if rc < 0 {
+            Logger.error("Failed to open Opus file at a path (\(rc))", category: .audioRendering)
+            throw NSError(domain: "OpusFileDecoder", code: Int(rc),
+                          userInfo: [NSLocalizedDescriptionKey: "Failed to open Opus file"])
+        }
+        adopt(outOF)
+    }
+
+    var rawPosition: Int64 {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
+
+        guard let of else { return -1 }
+        return Int64(OFRawTell(of))
+    }
+
+    func seek(toSeconds seconds: Double) -> Int64? {
+        decoderLock.lock()
+        defer { decoderLock.unlock() }
+
+        guard let of, OFSeekTime(of, seconds) == 0 else { return nil }
+        return Int64(OFRawTell(of))
+    }
+
+    /// Takes the opened decoder and reads its format. Called with `decoderLock` held.
+    private func adopt(_ outOF: OFFileRef?) {
         of = outOF
 
         var info = OFStreamInfo()

@@ -110,8 +110,8 @@ open class AudioPlayer {
         playerContext.entriesLock.unlock()
         guard let entry = playingEntry else { return true }
         
-        // Check if format supports seeking (Ogg Vorbis doesn't)
-        if entry.audioFileHint == kAudioFileOggType {
+        // An Ogg stream can't seek, a local Ogg file can
+        if entry.audioFileHint == kAudioFileOggType, !(entry.lock.withLock { entry.isOggSeekable }) {
             return false
         }
         

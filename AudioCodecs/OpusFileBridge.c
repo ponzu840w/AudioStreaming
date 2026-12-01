@@ -123,6 +123,24 @@ int OFOpen(OFStreamRef sr, OFFileRef *out_of) {
     return 0;
 }
 
+int OFOpenPath(const char *path, OFFileRef *out_of) {
+    if (!path || !out_of) return -1;
+
+    int err = 0;
+    OggOpusFile *of = op_open_file(path, &err);
+    if (!of) return err != 0 ? err : -1;
+
+    struct OFFile *f = (struct OFFile *)calloc(1, sizeof(struct OFFile));
+    if (!f) {
+        op_free(of);
+        return -1;
+    }
+    f->of = of;
+
+    *out_of = (OFFileRef)f;
+    return 0;
+}
+
 void OFClear(OFFileRef fr) {
     struct OFFile *f = (struct OFFile *)fr;
     if (!f) return;
@@ -223,4 +241,10 @@ int OFIsSeekable(OFFileRef fr) {
     struct OFFile *f = (struct OFFile *)fr;
     if (!f || !f->of) return 0;
     return op_seekable(f->of);
+}
+
+long long OFRawTell(OFFileRef fr) {
+    struct OFFile *f = (struct OFFile *)fr;
+    if (!f || !f->of) return -1;
+    return (long long)op_raw_tell(f->of);
 }
