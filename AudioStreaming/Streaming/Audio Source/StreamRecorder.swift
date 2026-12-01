@@ -17,14 +17,20 @@ final class StreamRecorder {
     private let lock = UnfairLock()
     private var handle: FileHandle?
     private var bytesWritten = 0
+    /// Called once, when the first recording ends, with true if the file was kept
+    private var onEnd: ((Bool) -> Void)?
 
-    init(destination: URL) {
+    init(destination: URL, onEnd: ((Bool) -> Void)? = nil) {
         self.destination = destination
         temporary = destination.appendingPathExtension("part")
+        self.onEnd = onEnd
     }
 
     deinit {
-        removeTemporary()
+        if handle != nil {
+            removeTemporary()
+            onEnd?(false)
+        }
     }
 
     /// Starts over for a response that begins at the first byte of the content
@@ -41,35 +47,52 @@ final class StreamRecorder {
     }
 
     func append(_ data: Data) {
-        lock.withLock {
-            guard let handle else { return }
+        let report = lock.withLock { () -> (() -> Void)? in
+            guard let handle else { return nil }
             do {
                 try handle.write(contentsOf: data)
                 bytesWritten += data.count
+                return nil
             } catch {
                 removeTemporary()
+                return takeReport(isKept: false)
             }
         }
+        report?()
     }
 
     /// Keeps the file if all of the content arrived.
     /// - Parameter expectedLength: the length the server announced, 0 if unknown
     func finish(expectedLength: Int) {
-        lock.withLock {
-            guard let handle else { return }
+        let report = lock.withLock { () -> (() -> Void)? in
+            guard let handle else { return nil }
             try? handle.close()
             self.handle = nil
             let isComplete = bytesWritten > 0 && (expectedLength <= 0 || bytesWritten == expectedLength)
             // rename replaces the destination atomically
             if isComplete, rename(temporary.path, destination.path) == 0 {
-                return
+                return takeReport(isKept: true)
             }
             try? FileManager.default.removeItem(at: temporary)
+            return takeReport(isKept: false)
         }
+        report?()
     }
 
     func discard() {
-        lock.withLock { removeTemporary() }
+        let report = lock.withLock { () -> (() -> Void)? in
+            guard handle != nil else { return nil }
+            removeTemporary()
+            return takeReport(isKept: false)
+        }
+        report?()
+    }
+
+    /// Called with the lock held; the caller runs the result after unlocking
+    private func takeReport(isKept: Bool) -> (() -> Void)? {
+        guard let onEnd else { return nil }
+        self.onEnd = nil
+        return { onEnd(isKept) }
     }
 
     /// Called with the lock held, or from deinit

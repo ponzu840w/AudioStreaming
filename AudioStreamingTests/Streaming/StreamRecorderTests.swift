@@ -72,4 +72,29 @@ final class StreamRecorderTests: XCTestCase {
         recorder.finish(expectedLength: 3)
         XCTAssertEqual(try Data(contentsOf: destination), Data("xyz".utf8))
     }
+
+    func testReportsTheEndOnce() {
+        var reports = [Bool]()
+        let kept = StreamRecorder(destination: destination) { reports.append($0) }
+        kept.start()
+        kept.append(Data("abc".utf8))
+        kept.finish(expectedLength: 3)
+        kept.discard()
+        XCTAssertEqual(reports, [true])
+
+        reports = []
+        let short = StreamRecorder(destination: destination) { reports.append($0) }
+        short.start()
+        short.append(Data("abc".utf8))
+        short.finish(expectedLength: 6)
+        XCTAssertEqual(reports, [false])
+
+        reports = []
+        let closed = StreamRecorder(destination: destination) { reports.append($0) }
+        closed.discard()
+        XCTAssertEqual(reports, [], "nothing was recording yet")
+        closed.start()
+        closed.discard()
+        XCTAssertEqual(reports, [false])
+    }
 }

@@ -68,10 +68,11 @@ public class RemoteAudioSource: AudioStreamSource {
          httpBody: Data?,
          underlyingQueue: DispatchQueue,
          httpHeaders: [String: String],
-         recordingURL: URL? = nil)
+         recordingURL: URL? = nil,
+         recordingEnded: ((Bool) -> Void)? = nil)
     {
         networkingClient = networking
-        recorder = recordingURL.map(StreamRecorder.init(destination:))
+        recorder = recordingURL.map { StreamRecorder(destination: $0, onEnd: recordingEnded) }
         metadataStreamProcessor = metadataStreamSource
         self.url = url
         self.httpMethod = httpMethod
@@ -99,7 +100,8 @@ public class RemoteAudioSource: AudioStreamSource {
                      httpBody: Data?,
                      underlyingQueue: DispatchQueue,
                      httpHeaders: [String: String],
-                     recordingURL: URL? = nil)
+                     recordingURL: URL? = nil,
+                     recordingEnded: ((Bool) -> Void)? = nil)
     {
         let metadataParser = MetadataParser()
         let metadataProcessor = MetadataStreamProcessor(parser: metadataParser.eraseToAnyParser())
@@ -116,7 +118,8 @@ public class RemoteAudioSource: AudioStreamSource {
                   httpBody: httpBody,
                   underlyingQueue: underlyingQueue,
                   httpHeaders: httpHeaders,
-                  recordingURL: recordingURL)
+                  recordingURL: recordingURL,
+                  recordingEnded: recordingEnded)
     }
 
     convenience init(networking: NetworkingClient,
