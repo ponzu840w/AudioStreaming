@@ -461,6 +461,11 @@ open class AudioPlayer {
             }
             startPlayer(resetBuffers: false)
         }
+        // A seek requested while paused waits for processSource, which does nothing while paused.
+        // The source may have read to its end meanwhile, then nothing else calls it.
+        sourceQueue.async { [weak self] in
+            self?.processSource()
+        }
     }
 
     /// Seeks the audio to the specified time.
