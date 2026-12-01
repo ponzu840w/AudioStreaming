@@ -12,15 +12,16 @@ protocol AudioEntryProviding {
 }
 
 final class AudioEntryProvider: AudioEntryProviding {
-    private let networkingClient: NetworkingClient
+    /// Each source gets its own client, so closing one source can drop its connection
+    private let makeNetworkingClient: () -> NetworkingClient
     private let underlyingQueue: DispatchQueue
     private let outputAudioFormat: AVAudioFormat
 
-    init(networkingClient: NetworkingClient,
+    init(makeNetworkingClient: @escaping () -> NetworkingClient,
          underlyingQueue: DispatchQueue,
          outputAudioFormat: AVAudioFormat)
     {
-        self.networkingClient = networkingClient
+        self.makeNetworkingClient = makeNetworkingClient
         self.underlyingQueue = underlyingQueue
         self.outputAudioFormat = outputAudioFormat
     }
@@ -44,7 +45,7 @@ final class AudioEntryProvider: AudioEntryProviding {
     }
     
     func provideAudioSource(url: URL, httpMethod: String?, httpBody: Data?, headers: [String: String]) -> AudioStreamSource {
-        RemoteAudioSource(networking: networkingClient,
+        RemoteAudioSource(networking: makeNetworkingClient(),
                           url: url,
                           httpMethod: httpMethod,
                           httpBody: httpBody,

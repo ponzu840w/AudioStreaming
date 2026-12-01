@@ -146,6 +146,8 @@ public class RemoteAudioSource: AudioStreamSource {
             networkingClient.remove(task: streamTask)
         }
         streamRequest = nil
+        // Also cancels a pending initial request, which isn't kept anywhere
+        networkingClient.reset()
     }
 
     public func seek(at offset: Int) {

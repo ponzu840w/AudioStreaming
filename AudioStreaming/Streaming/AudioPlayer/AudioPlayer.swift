@@ -196,7 +196,7 @@ open class AudioPlayer {
         sourceQueue = DispatchQueue(label: "source.queue", qos: .default)
 
         entryProvider = AudioEntryProvider(
-            networkingClient: NetworkingClient(clientCertificateProvider: clientCertificateProvider),
+            makeNetworkingClient: { NetworkingClient(clientCertificateProvider: clientCertificateProvider) },
             underlyingQueue: sourceQueue,
             outputAudioFormat: outputAudioFormat
         )

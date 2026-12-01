@@ -45,9 +45,11 @@ extension URLSessionConfiguration {
 }
 
 final class NetworkingClient {
-    let session: URLSession
+    private(set) var session: URLSession
     weak var delegate: NetworkSessionDelegate?
     let networkQueue: DispatchQueue
+    private let configuration: URLSessionConfiguration
+    private let delegateQueue: OperationQueue
 
     var tasksLock = UnfairLock()
     var tasks = BiMap<URLSessionTask, NetworkDataStream>()
@@ -63,11 +65,26 @@ final class NetworkingClient {
         self.session = session
         self.delegate = delegate
         self.networkQueue = networkQueue
+        self.configuration = configuration
+        self.delegateQueue = delegateQueue
         delegate.taskProvider = self
     }
 
     deinit {
-        session.finishTasksAndInvalidate()
+        session.invalidateAndCancel()
+    }
+
+    /// Cancels every request and continues with a new connection.
+    ///
+    /// Over HTTP/2 all requests share one connection, and the data a server has already sent for a
+    /// cancelled request still arrives ahead of the next response. On a slow link a skipped song
+    /// delays the next one by tens of seconds. A new connection leaves that data behind.
+    func reset() {
+        tasksLock.withLock {
+            guard let delegate else { return }
+            session.invalidateAndCancel()
+            session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: delegateQueue)
+        }
     }
 
     /// Creates a data stream for the given `URLRequest`
@@ -88,7 +105,7 @@ final class NetworkingClient {
 
     @discardableResult
     func task(request: URLRequest, completion: @escaping (Result<Data, Error>) -> Void) -> URLSessionDataTask {
-        let task = session.dataTask(with: request) { data, _, error in
+        let task = tasksLock.withLock { session }.dataTask(with: request) { data, _, error in
             if let error {
                 completion(Result<Data, Error>.failure(error))
                 return
