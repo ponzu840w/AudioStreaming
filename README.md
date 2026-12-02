@@ -1,3 +1,13 @@
+# AudioStreaming fork for Amperfy
+
+An unofficial fork of [AudioStreaming](https://github.com/dimitris-c/AudioStreaming) 1.4.5 for an [Amperfy fork](https://github.com/ponzu840w/amperfy).
+
+- `opus`: Ogg Opus playback (#139) and Ogg fixes
+- `fix`: `opus` + bug fixes
+- `slowlink` (default): `fix` + stream recording, a connection per song
+
+---
+
 [![AudioStreaming CI](https://github.com/dimitris-c/AudioStreaming/actions/workflows/swift.yml/badge.svg)](https://github.com/dimitris-c/AudioStreaming/actions/workflows/swift.yml)
 
 # AudioStreaming
